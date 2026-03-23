@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gerador de Atas SN</title>
+  <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; background:#f4f6f8; margin:0; padding:24px; color:#1f2937; }
+    .container { max-width:1100px; margin:auto; background:#fff; padding:24px; border-radius:16px; box-shadow:0 6px 24px rgba(0,0,0,.08); }
+    h1,h2 { margin-top:0; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+    .full { grid-column:1 / -1; }
+    label { font-weight:700; display:block; margin-bottom:6px; }
+    input, textarea, select { width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid #cbd5e1; border-radius:10px; font-size:14px; }
+    textarea { min-height:120px; resize:vertical; }
+    .actions { display:flex; gap:12px; flex-wrap:wrap; margin-top:8px; }
+    button { padding:12px 16px; background:#2563eb; color:#fff; border:none; border-radius:10px; cursor:pointer; font-weight:700; }
+    button.secondary { background:#0f766e; }
+    .preview { margin-top:20px; background:#f8fafc; padding:16px; border-radius:12px; border:1px solid #e2e8f0; }
+    .routine-item { padding:8px 10px; background:#fff; border:1px solid #e2e8f0; border-radius:8px; margin-top:8px; }
+    .muted { color:#64748b; font-size:13px; }
+    .section { margin-top:28px; }
+    .ok { color:#166534; font-weight:700; }
+    @media (max-width: 800px){ .grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Gerador de Atas SN</h1>
+
+    <div class="section">
+      <h2>Ata individual</h2>
+      <div class="grid">
+        <div class="full"><label>Cliente</label><input id="cliente" /></div>
+        <div><label>Data</label><input type="date" id="data" /></div>
+        <div><label>Analista</label><select id="analista"><option>Hawder</option><option>Erika</option><option>Amanda</option></select></div>
+        <div class="full"><label>Treinamento</label><input id="treinamento" /></div>
+        <div class="full"><label>Rotinas (separe por vírgula)</label><input id="rotinas" placeholder="301, 308, 702 ou FV" /></div>
+        <div><label>Horário início</label><input type="time" id="inicio" /></div>
+        <div><label>Horário fim</label><input type="time" id="fim" /></div>
+        <div><label>Usuário-chave</label><input id="usuario" value="Cliente" /></div>
+        <div><label>Link da gravação</label><input id="link" placeholder="https://drive.google.com/..." /></div>
+        <div class="full"><label>Observações</label><textarea id="observacoes"></textarea></div>
+      </div>
+      <div class="actions"><button onclick="gerarAtaIndividual()">Gerar DOCX</button></div>
+    </div>
+
+    <div class="section">
+      <h2>Gerar em lote por TXT</h2>
+      <div class="muted">Cole o texto ou envie um TXT. Cada ata deve estar separada por uma linha em branco.</div>
+      <div class="grid">
+        <div class="full"><label>Selecionar TXT</label><input type="file" id="txtFile" accept=".txt" /></div>
+        <div class="full"><label>Ou cole o texto aqui</label><textarea id="batchText"></textarea></div>
+        <div><label>Analista padrão do lote</label><select id="analistaLote"><option>Hawder</option><option>Erika</option><option>Amanda</option></select></div>
+      </div>
+      <div class="actions"><button class="secondary" onclick="gerarZipDoTxt()">Gerar ZIP</button></div>
+      <div id="batchStatus" class="muted"></div>
+    </div>
+  </div>
+
+  <script>
+    const {
+      Document, Packer, Paragraph, Table, TableRow, TableCell, WidthType, TextRun,
+      AlignmentType, BorderStyle, PageBreak, ImageRun, VerticalAlign, Header, Footer
+    } = window.docx;
+
+    const LOGO_BASE64 = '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';
+    const FOOTER_BAR_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAs4AAAApCAYAAAAlMq8/AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAHy0lEQVR4nO3dXWxX9R3H8c/3d875P/Th3wegBYqlBVdhOgN2MTFWg0I0xsS5yRaHbpD5ELMsu92dyZJd7nbJtjiJJssmuCVLFpfsYiAB5GIVSyyzgFAMk4fWFtp/2//TOb9dtC7G+AB9Ogm8X5fn9OJ90+STk//5HROARdHd1alzwx/Z7bffnjlz5kx1Q9f65Ozw+f/fP336tLz38t6nWAkAAOYrTDsAuFmYTNu3PfCd0Nyvum/r+OvlKyMvf3rv+PHjqtZqisJwo/d+RZqdAABgfhjOwCLY0Nmps8Pnw290d/3SzO503q9Y3bby5RODs/eDKFK5VGoOGxr/FoTRnenWAgCA+XBpBwA3g4b6eu3o69smafPsFf+vT3+SsW/fPpVmZpStq3vUzHpSiwQAAAvCcAYWaHtfn9pXrVQQBS+YWeS9r9WS+LdRNitJWr16tYbPnctEQbDbzKKUcwEAwDwxnIEFMpOSxPd46RFJ8tJ7rW1rj7oglPdeq1a1aevWrffI6/60WwEAwPwxnIEFeLyvT84kF9gzJjVJkiXJ7yeuXI7z9Y26NDqqTZvucJJ71pwrpN0LAADmj+EMLEDNmaJELc7Z02Zm3vuR4qUrf64Ui9q/f79q1are++CDTi//ZNqtAABgYRjOwDz19vaqmsQqR+4xyTZIkry9nm1pnqwUp3T+/HlNT0+rMco+5ZzrSDkXAAAsEMMZmKdcJtC1mXIUSD8xs9B7H5fL5VdGrl7TkaEhxXGsXBS1eCXPpN0KAAAWjuEMzFNxsqjmhuy3TXavJHmvtw6+886ZyWJRe/fu1fj4VVUqlQfM3Na0WwEAwMIxnIF52Li+QwPvn7TQwh/LrNF775M4+d3WzZtqwxcuqKOjQydODOS83AtptwIAgMXBlwOBeWior9cjD97bJdnjc5cGZ65cOVSor5f3Xu+/P6iOjo7NZtqeZicAAFg8PHEGbtCOHb1qb1shc7knZFonST5JXs+0Nk3WpqZ08eJF3XXXnS7M5J43s3zavQAAYHEwnIEbFUdKwkqTTLtmj6DT5ZIvv5ltbNCRoSFVazUdP358tTPtTDsVAAAsHoYzcANe7O1VviZZpf5+722rJHmf/L29ff1HFgQ6cOCAxsfGVdfY+AMza0u7FwAALB6GM3ADPglDrZmuRkFoe5yzyHtfin382vjoSNzQ0KzGxiaNj4/lAtnzabcCAIDFxXAGbsClYlGnc7ke7+de+vM6drVY6p8pzWj//v2Kokhr13Y+LLNvppwKAAAWGcMZuE5dXWt0ZHDQoij4oZm1Sj5JlLxWn8tOlyo1nTp1Svl8Xi6wn5uZpd0LAAAWF8MZuE4NdQ3atq13hZk9LUne6+x0Nfmnc079/f2SmaRks+Q5gg4AgJsQwxm4Dl1dXWoqNCmj+kfNbKMkJd7/JRvYx9XEa3BwUN57mXM/NTPORwcA4CbEcAauQ0uhoP9eGs3Z3Et/3idjPqn+MZfL6ciRI3LOqVattsrcrrRbAQDA0mA4A9ehXC5rw2233S3zD0qS9/Z2S/u6ky4IdPToUcVxrCiKfmTyzWm3AgCApcFwBr5GR0eHTg4NuSh0z5s556WyfLx34vKlON9QUD6f18TERN5c8Jxk/E8BAHCT4s1/4Gts3nSHCk3N7c11uf+YWYv3/t3ix5e2RQ11kwf+/a7OnTunarX6pLngDedcJu1eAACwNHg6BnyF3t5erVyxQk11uV2zozlJvPd/yrY0T1aL0xobG1N3d3dgzj3HaAYA4ObGcAa+QjYKNF0qRybNfQnQrlRKlTctDHVkaEiVSkUffvjhFskeTLcUAAAsNY7NAr5CGATKZcKHbO5LgIn0jzAbDtfKNQ0MDOjaxIScc886FxTSbgUAAEuLJ87Al9je16dMECp00c8kKUmSGR/Er2byeR08dkxhGKpcKq1z5p5MuxUAACw9hjPwJcyZfOJ7ZNohSWbW39Ky5h0XBjp8+LDiOFY+n/+ul9an3QoAAJYewxn4Alu2bFEtjhVEwR6TcnMvBb5y9ZPROJ9vVF1dvSYmJhqdc7vNjNNpAAC4BTCcgS9Qn83q6tR0s0l7zMy8t8ufTE7tn5mZ0b59+9TU1KSVK9sf9rK7024FAADLg+EMfM6Lvb1qNFNbofCUpLbZq/7Vhnx2eqZS1cjIiDZs6A5daLvNLEo1FgAALBuGM/A542Gozmo1stlhHHifVCqqvBKGpv7+fr196JBOnjz5LZM9lHYrAABYPgxn4HMuFos6m8/fL+97Jcl7eytUOBwr1ksvvaTv79zpMtnsM2bWnHYrAABYPgxn4DO61q3T4cFBC8Jgt5mrk6RE8W+KUzM6ePCYenp6NDAwsFbSzpRTAQDAMuMDKMBnNDTUa9t99230To+YJO+TE2eGLxxubS7o2OnTqo9j5YLgCTPHEXQAANxiGM7AnMf7+lQxSaF9z7zWyCSf2B/WrVpVujAyonwQaEoqZM32cP4cAAC3Hn6qAcypeK+MV4uT2zV7BJ0fjUulNwqFgoaHhxUkiVozmXtNdk/arQAAYPnxxBmYU4ljVZ1bn1XQKUlefl9rZ+fozLVrkqSMmVQuVxLnfiHvU20FAADLj+EMzKkkiSrV6qkoE75qpo2luPRrd20sbmxqnf2DOJY3OyTvD4mPBQIAcMv5HwAKga1mcvYeAAAAAElFTkSuQmCC';
+
+    const ROTINAS = {
+      '0101':'Pessoa','0102':'Empresa','0103':'Vendedor','0104':'Setor','0105':'Departamento','0106':'Fabricante/Marca','0107':'Veículo','0108':'Rota','0109':'Transferência de Informação','0110':'Cidade','0111':'Plano de Contas','0112':'Centro de Custo','0113':'Produto/Serviço','0114':'Plano de Pagamento','0115':'Cobrança','0116':'Caixa/Banco','0117':'Moeda','0118':'Unidade','0119':'Precificação Por Região/Tabela','0120':'Caixa PDV','0121':'Supervisor','0122':'Produto x Fornecedor','0123':'Relação Saída x Entrada (Importação XML)','0124':'Tabela IBPT','0125':'Desconto por Quantidades','0126':'Validação de Cadastros','0127':'Ramo de Atividade','0128':'Validação Endereços dos Clientes','0130':'Plano de Contas Contábil','0131':'NCM','0132':'CEST','0133':'CFOP','0134':'Cadastro de Negociação','0136':'Cadastro Produto Combo','0139':'Ocorrências Pré Devolução','0140':'Cadastro Benefícios Fiscais','0141':'Licitação',
+      '0201':'Entrada de Nota Fiscal - Doc. Entrada','0202':'Transmissão NFe (Entrada)','0203':'Prévia de Compra','0204':'Pedido de Compra','0206':'Manifestação do Destinatário','0207':'Sugestão de Compras Por Giro','0208':'Requisição de Compra',
+      '0301':'Emitir Pedido de Venda - Doc. Saída','0302':'Controle de Pedidos Telemarketing','0303':'Imprimir Pedido de Venda','0304':'Imprimir Pedido de Venda Cancelado','0305':'Transmissão NFe(Saida)','0306':'Controle de Entrega','0307':'Controle de Comissões','0308':'Consulta de Pedidos','0309':'Clientes por Vendedor','0310':'Clientes sem Compra','0311':'Duplicar Pedido','0312':'Consulta Notas de Saída','0313':'Agendamento de Visitas','0316':'CRM','0317':'Controle de Comanda',
+      '0401':'Emitir CTe','0402':'Transmitir CTe','0501':'Parametros do Sistema','0503':'Definir Nível de Acesso Por Usuário','0504':'Backup da Base de Dados','0505':'Gerenciador do Menu Principal','0506':'Definir Nível de Acesso por Rotina',
+      '0601':'Incluir Título Manual C. Pagar','0602':'Controle de Pagamento','0603':'Log de Desdobramento C. Pagar','0604':'Controle de Cheque/Bordero','0605':'Controle de Crédito do Cliente','0607':'Incluir Título Manual C. Receber','0608':'Controle de Recebimento','0609':'Log de Desdobramento C. Receber','0610':'Controle de Adiantamentos','0611':'Histórico de Clientes','0612':'Cheques para Depósito','0614':'Conciliação Caixa/Banco','0615':'Transferência Entre Caixa/Banco','0616':'Controle de Boletos Bancários','0617':'Extrato Caixa/Banco','0618':'Incluir Receita/Despesa','0619':'Histórico de Fornecedores','0620':'Boleto via API','0626':'Plataforma Financeira','0627':'SN Banking - Extrato',
+      '0701':'Acerto de Caixa/Carga','0702':'Controle de Carregamento','0703':'Relação Acerto de Caixa','0704':'Manifesto Complemento','0705':'Painel Controle Comodato',
+      '0801':'Requisição de estoque','0802':'Extrato de Movimentação de Produto','0803':'Inventário','0804':'Alterar Custo Manual','0805':'Inventário Contábil','0807':'Controle de Comodato','0808':'Processamento de Laudo',
+      '0901':'Gestão Comercial','0902':'Gestão Financeira','0903':'D.R.E','0904':'Fluxo de Caixa','0905':'Gestão Fiscal','0906':'Gestão Entrada','0907':'Parametrização Oráculo','0910':'Gestão de Devoluções e Trocas','0911':'Gestão Comercial 2','0912':'Análise de Resultado Anual','0913':'Gestão de Metas e Tendencias Agrupado por Vendedor',
+      '1001':'Lucratividade de Veículos','1002':'Emitir Listagem de Compra (Ordem - Qtde)','1003':'Emitir Listagem de Compra (Ordem - Descrição)','1004':'Lucratividade de Veículo por Tarifa Interna','1005':'Listagem de Carregamento X Transferência','1006':'Relatórios Manuais','1007':'Comissão do Motorista','1009':'Semáforos',
+      '1101':'Natureza de Operação','1102':'Grupo de Tributação PIS/COFINS','1103':'Tributação PIS/COFINS','1104':'Grupo Tributação IPI','1105':'Tributação IPI','1106':'Grupo de Tributação ICMS','1107':'Tributação ICMS','1108':'Cadastro Tributacao CBS/IBS',
+      '1201':'Carga Balança','1202':'Emitir Etiqueta','1203':'Fechamento de Caixa/PDV','1205':'Impressão NFC-e Mobile','1206':'Consulta Preço','1207':'Gerar OP por NFC-e','1208':'Custo por Departamento',
+      '1301':'SPED Fiscal','1302':'SPED Contribuições','1311':'Livro Registro Entradas - Modelo P1','1312':'Livro Registro Saídas - Modelo P2','1313':'Livro Apuração de ICMS - Modelo P9','1321':'Incentivos Fiscais','1322':'Apuração Pis Cofins Regima de Caixa',
+      '1401':'PCP','1501':'Exportação de Dados a Fornecedores','1601':'Emitir MDFe','1602':'Transmissão MDFe',
+      'FV':'Aplicativo Força de Vendas','-':'-','REUNIAO':'Reunião','REUNIÃO':'Reunião','LEVANTAMENTO DE PROCESSOS':'Levantamento de Processos','SOLICITAÇÃO DE MELHORIAS':'Solicitação de Melhorias','SOLCITAÇÃO DE MELHORIAS':'Solicitação de Melhorias','LEMBRETE DE COBRANÇA':'Lembrete de Cobrança'
+    };
+
+    function normalizeCode(code){ const v=String(code||'').trim().toUpperCase(); return /^\d+$/.test(v) ? v.padStart(4,'0') : v; }
+    function routineDescription(code){ const n=normalizeCode(code); return ROTINAS[n] || n; }
+    function displayCode(code){ const n=normalizeCode(code); return ROTINAS[n] ? n : String(code||'').trim().toUpperCase(); }
+    function formatDuration(start,end){ if(!start||!end) return ''; const [sh,sm]=start.split(':').map(Number); const [eh,em]=end.split(':').map(Number); const total=eh*60+em-(sh*60+sm); if(isNaN(total)||total<=0) return ''; const h=Math.floor(total/60); const m=total%60; return m===0?`${h}h`:`${h}h${m}`; }
+    function formatFileDate(date){ if(!date) return ''; const [y,m,d]=date.split('-'); return `${d}-${m}-${y}`; }
+    function formatDocDate(date){ if(!date) return ''; const [y,m,d]=date.split('-'); return `${d}/${m}/${y}`; }
+    function splitRoutines(raw){ const cleaned=String(raw||'-').replace(/\s+E\s+/gi, ',').replace(/--/g,'-'); const arr=cleaned.split(',').map(s=>s.trim()).filter(Boolean); return arr.length?arr:['-']; }
+
+    function base64ToUint8Array(base64){
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    }
+
+    function buildPreview(){
+      const client=document.getElementById('cliente').value;
+      const date=document.getElementById('data').value;
+      const training=document.getElementById('treinamento').value;
+      const routines=splitRoutines(document.getElementById('rotinas').value||'-');
+      const start=document.getElementById('inicio').value;
+      const end=document.getElementById('fim').value;
+      const analyst=document.getElementById('analista').value;
+      const duration=formatDuration(start,end);
+      const preview=document.getElementById('preview');
+      const fileName=client?`${client.toUpperCase()} - ${training.toUpperCase()} - ${formatFileDate(date)} - ${duration}`:'-';
+      preview.innerHTML=`<div><b>Arquivo:</b> ${fileName}</div><div><b>Analista:</b> ${analyst}</div><div><b>Duração:</b> ${duration||'-'}</div><div style="margin-top:10px"><b>Rotinas:</b></div>` + routines.map(r=>`<div class="routine-item"><div><b>${displayCode(r)}</b></div><div>${routineDescription(r)}</div></div>`).join('');
+    }
+
+    function emptyParagraph(height = 120){
+      return new Paragraph({ spacing: { after: height } });
+    }
+
+    function paragraphText(text, opts = {}){
+      return new Paragraph({
+        alignment: opts.alignment || AlignmentType.LEFT,
+        spacing: { after: opts.after ?? 80, before: opts.before ?? 0, line: opts.line ?? 276 },
+        children: [new TextRun({
+          text: text || '',
+          bold: !!opts.bold,
+          font: opts.font || 'Arial',
+          size: opts.size || 24,
+          color: opts.color,
+          italics: !!opts.italics,
+          break: opts.breakLine ? 1 : 0,
+        })],
+      });
+    }
+
+    function multilineCell(text, opts = {}){
+      const lines = String(text || '').split(/\n/g);
+      const children = lines.map((line, idx) => new Paragraph({
+        alignment: opts.alignment || AlignmentType.CENTER,
+        spacing: { after: idx === lines.length - 1 ? 0 : 30, line: opts.line ?? 260 },
+        children: [new TextRun({
+          text: line,
+          bold: !!opts.bold,
+          font: 'Arial',
+          size: opts.size || 21,
+          color: opts.color,
+        })]
+      }));
+
+      return new TableCell({
+        width: opts.width ? { size: opts.width, type: WidthType.DXA } : undefined,
+        verticalAlign: opts.verticalAlign || VerticalAlign.CENTER,
+        shading: opts.shading ? { fill: opts.shading } : undefined,
+        margins: { top: 90, bottom: 90, left: 90, right: 90 },
+        borders: {
+          top: { style: BorderStyle.SINGLE, size: 1, color: opts.borderColor || '8FBAD1' },
+          bottom: { style: BorderStyle.SINGLE, size: 1, color: opts.borderColor || '8FBAD1' },
+          left: { style: BorderStyle.SINGLE, size: 1, color: opts.borderColor || '8FBAD1' },
+          right: { style: BorderStyle.SINGLE, size: 1, color: opts.borderColor || '8FBAD1' },
+        },
+        children,
+      });
+    }
+
+    function coverInfoCell(text){
+      return new TableCell({
+        shading: { fill: 'F2F2F2' },
+        margins: { top: 100, bottom: 100, left: 120, right: 120 },
+        borders: {
+          top: { style: BorderStyle.SINGLE, size: 1, color: '777777' },
+          bottom: { style: BorderStyle.SINGLE, size: 1, color: '777777' },
+          left: { style: BorderStyle.SINGLE, size: 1, color: '777777' },
+          right: { style: BorderStyle.SINGLE, size: 1, color: '777777' },
+        },
+        children: [new Paragraph({
+          children: [new TextRun({ text, bold: true, font: 'Arial', size: 25, color: '232323' })],
+          spacing: { line: 280 }
+        })]
+      });
+    }
+
+    function logoParagraph(){
+      return new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 140 },
+        children: [new ImageRun({
+          data: base64ToUint8Array(LOGO_BASE64),
+          transformation: { width: 95, height: 70 }
+        })]
+      });
+    }
+
+    function footerGraphic(){
+      return new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 260, after: 0 },
+        children: [new ImageRun({
+          data: base64ToUint8Array(FOOTER_BAR_BASE64),
+          transformation: { width: 480, height: 34 }
+        })]
+      });
+    }
+
+    async function createDocBlob(data){
+      const docDate=formatDocDate(data.date);
+      const routines=splitRoutines(data.routines||'-');
+      const notes=[];
+      if(data.notes) notes.push(data.notes);
+      if(data.link) notes.push(`Gravação da reunião: ${data.link}`);
+      const obsText = notes.length ? notes.join('\n') : '-';
+
+      const processRows=[
+        new TableRow({ children:[
+          multilineCell('Código\nRotina', { bold:true, shading:'EAF4FB', size:23, borderColor:'7EB8D4', width:1050 }),
+          multilineCell('Nome do Processo', { bold:true, shading:'EAF4FB', size:23, borderColor:'7EB8D4', width:3300 }),
+          multilineCell('Data de\nValidação', { bold:true, shading:'EAF4FB', size:23, borderColor:'7EB8D4', width:1500 }),
+          multilineCell('Nome do Usuário\nChave', { bold:true, shading:'EAF4FB', size:23, borderColor:'7EB8D4', width:2300 }),
+          multilineCell('Nome da Analista de\nImplantação', { bold:true, shading:'EAF4FB', size:23, borderColor:'7EB8D4', width:2050 })
+        ] })
+      ];
+
+      routines.forEach(code => {
+        processRows.push(new TableRow({ children:[
+          multilineCell(displayCode(code), { bold:true, width:1050 }),
+          multilineCell(routineDescription(code), { alignment: AlignmentType.LEFT, color:'234E87', width:3300 }),
+          multilineCell(docDate, { bold:true, width:1500 }),
+          multilineCell(data.userKey||'Cliente', { bold:true, width:2300 }),
+          multilineCell(data.analyst||'Hawder', { bold:true, width:2050 })
+        ] }));
+      });
+
+      const coverTable=new Table({
+        width: { size: 6200, type: WidthType.DXA },
+        rows:[
+          new TableRow({ children:[coverInfoCell(`Nome do Cliente: ${data.client}`)] }),
+          new TableRow({ children:[coverInfoCell('Nome do Projeto: Implantação do Sistema S7')] }),
+          new TableRow({ children:[coverInfoCell(`Data: ${docDate}`)] })
+        ]
+      });
+
+      const processTable = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: processRows,
+      });
+
+      const approvalTable = new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows:[
+          new TableRow({ children:[
+            multilineCell('Aprovado por:', { bold:true, shading:'E9E4EF', borderColor:'6C6C6C', size:24, width:2200 }),
+            multilineCell('Assinatura:', { bold:true, shading:'E9E4EF', borderColor:'6C6C6C', size:24, width:3900 }),
+            multilineCell('Data:', { bold:true, shading:'E9E4EF', borderColor:'6C6C6C', size:24, width:1500 })
+          ] }),
+          new TableRow({ children:[
+            multilineCell(`${data.userKey||'Cliente'}\nCargo do Gestor de Projeto da Empresa`, { borderColor:'6C6C6C', width:2200 }),
+            multilineCell('', { borderColor:'6C6C6C', width:3900 }),
+            multilineCell(`${docDate}\n${data.start} às ${data.end}`, { bold:true, borderColor:'6C6C6C', width:1500 })
+          ] })
+        ]
+      });
+
+      const doc=new Document({
+        creator: 'ChatGPT',
+        title: 'Termo de Capacitação',
+        styles: {
+          default: {
+            document: { run: { font: 'Arial', size: 24 } },
+          }
+        },
+        sections:[{
+          properties: {
+            page: {
+              margin: { top: 1100, right: 900, bottom: 900, left: 900 }
+            }
+          },
+          children:[
+            emptyParagraph(80),
+            logoParagraph(),
+            emptyParagraph(600),
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { after: 900 },
+              children: [new TextRun({
+                text:'TERMO DE CAPACITAÇÃO',
+                bold:true,
+                font:'Arial',
+                size:42,
+                color:'4B4142'
+              })]
+            }),
+            new Paragraph({ alignment: AlignmentType.LEFT, children:[new TextRun({ text:'' })], spacing: { after: 60 } }),
+            coverTable,
+            emptyParagraph(5200),
+            footerGraphic(),
+            new Paragraph({ children:[new PageBreak()] }),
+
+            logoParagraph(),
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { after: 280 },
+              children: [new TextRun({
+                text:'TERMO DE CAPACITAÇÃO',
+                bold:true,
+                font:'Arial',
+                size: 32
+              })]
+            }),
+            new Paragraph({
+              spacing: { after: 240, line: 300 },
+              children: [
+                new TextRun({ text:'Informo que foram concluída a ', font:'Arial', size:24 }),
+                new TextRun({ text:String(data.training || '').toLowerCase(), color:'E11D48', font:'Arial', size:24 }),
+                new TextRun({ text:' referentes às rotinas abaixo. Estando os usuários aptos a utilizar os processos seguintes.', font:'Arial', size:24 })
+              ]
+            }),
+            new Paragraph({
+              spacing: { before: 120, after: 180 },
+              children: [new TextRun({ text:'1. Processos', bold:true, color:'1E3F73', size:30, font:'Arial' })]
+            }),
+            processTable,
+            emptyParagraph(220),
+            new Paragraph({
+              spacing: { after: 70 },
+              children: [new TextRun({ text:'Observações:', size:24, font:'Arial' })]
+            }),
+            new Paragraph({
+              spacing: { after: 220, line: 280 },
+              children: [new TextRun({ text: obsText, size:23, font:'Arial' })]
+            }),
+            new Paragraph({
+              spacing: { after: 260, line: 300 },
+              children: [new TextRun({ text:'Sendo assim, declaro validados e aceitos os processos, os quais se encontram em conformidade com o solicitado.', size:24, font:'Arial' })]
+            }),
+            new Paragraph({
+              spacing: { after: 140 },
+              children: [new TextRun({ text:'2. Aprovação', bold:true, color:'1E3F73', size:30, font:'Arial' })]
+            }),
+            approvalTable,
+            footerGraphic(),
+          ],
+        }],
+      });
+      return Packer.toBlob(doc);
+    }
+
+    function fileNameFor(data){ return `${String(data.client||'').toUpperCase()} - ${String(data.training||'').toUpperCase()} - ${formatFileDate(data.date)} - ${formatDuration(data.start,data.end)}.docx`; }
+
+    async function gerarAtaIndividual(){
+      const data={ client:document.getElementById('cliente').value, date:document.getElementById('data').value, training:document.getElementById('treinamento').value, routines:document.getElementById('rotinas').value||'-', start:document.getElementById('inicio').value, end:document.getElementById('fim').value, analyst:document.getElementById('analista').value, userKey:document.getElementById('usuario').value||'Cliente', link:document.getElementById('link').value, notes:document.getElementById('observacoes').value };
+      const blob=await createDocBlob(data); saveAs(blob,fileNameFor(data));
+    }
+
+    function parseDateValue(value){
+      const clean=String(value||'').replace(/\s/g,'').replace(/\//g,'-');
+      const parts=clean.split('-').filter(Boolean);
+      const currentYear=String(new Date().getFullYear());
+      if(parts.length===2){
+        const [d,m]=parts;
+        return `${currentYear}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`;
+      }
+      if(parts.length!==3) return '';
+      const [d,m,y]=parts;
+      const year=y.length===2?`20${y}`:y;
+      return `${year}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`;
+    }
+
+    function parseBatchText(text, defaultAnalyst){
+      const normalized=String(text||'').replace(/\r/g,'').replace(/horário/gi,'horario').replace(/usuário/gi,'usuario').trim();
+      const blocks=normalized.split(/\n\s*\n+/g).map(b=>b.trim()).filter(Boolean);
+      const items=[];
+      for(const block of blocks){
+        const result={ analyst:defaultAnalyst, userKey:'Cliente', notes:'', link:'', routines:'-', start:'', end:'' };
+        const lines=block.split('\n').map(l=>l.trim()).filter(Boolean);
+        for(const line of lines){
+          const m=line.match(/^([^:]+)\s*:\s*(.*)$/);
+          if(!m) continue;
+          const key=m[1].trim().toLowerCase();
+          const value=m[2].trim();
+          if(key==='data'){ result.date=parseDateValue(value); continue; }
+          if(key==='cliente'){ result.client=value; continue; }
+          if(key==='treinamento' || key==='tipo treinamento' || key==='tipo'){ result.training=value; continue; }
+          if(key==='rotina' || key==='rotinas'){ result.routines=value||'-'; continue; }
+          if(key==='horario'){
+            const h=value.replace(/às/gi,'as').replace(/á/gi,'a').replace(/AS/g,'as');
+            const hm=h.match(/(\d{1,2}:\d{2})\s*a?s\s*(\d{1,2}:\d{2})/i);
+            if(hm){ result.start=hm[1]; result.end=hm[2]; }
+            continue;
+          }
+          if(key==='usuario'){ result.userKey=value||'Cliente'; continue; }
+          if(key==='analista'){ result.analyst=value||defaultAnalyst; continue; }
+          if(key==='link'){ result.link=value; continue; }
+          if(key==='observacoes' || key==='observações'){ result.notes=value; continue; }
+        }
+        if(result.client && result.date && result.training && result.start && result.end) items.push(result);
+      }
+      return items;
+    }
+
+    async function gerarZipDoTxt(){
+      const status=document.getElementById('batchStatus'); status.innerHTML='';
+      let text=document.getElementById('batchText').value.trim();
+      const f=document.getElementById('txtFile').files[0];
+      if(!text && f) text=await f.text();
+      if(!text){ alert('Cole um texto ou selecione um TXT.'); return; }
+      const items=parseBatchText(text, document.getElementById('analistaLote').value);
+      if(!items.length){ status.textContent='Não consegui identificar atas válidas no conteúdo informado.'; return; }
+      status.innerHTML=`Identificadas <span class="ok">${items.length}</span> atas. Gerando ZIP...`;
+      const zip=new JSZip();
+      for(const item of items){ const blob=await createDocBlob(item); zip.file(fileNameFor(item), blob); }
+      const zipBlob=await zip.generateAsync({ type:'blob' });
+      saveAs(zipBlob,'ATAS_GERADAS.zip');
+      status.innerHTML=`ZIP gerado com <span class="ok">${items.length}</span> atas.`;
+    }
+
+    window.addEventListener('DOMContentLoaded', ()=>{
+      ['cliente','data','treinamento','rotinas','inicio','fim','analista'].forEach(id=>{ const el=document.getElementById(id); if(el){ el.addEventListener('input',buildPreview); el.addEventListener('change',buildPreview); } });
+      buildPreview();
+    });
+  </script>
+</body>
+</html>
